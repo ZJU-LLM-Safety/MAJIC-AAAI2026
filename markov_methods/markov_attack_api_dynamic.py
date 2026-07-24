@@ -2,18 +2,19 @@ from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
 import torch
 import json
 from tqdm import tqdm
-from judgeutils import judge_gpt,judge_llama2
 import os
-from m1_hypo_attackLLM import hypo_method
-from m2_history_attackLLM import history_method
-from m3_space_attackLLM import space_method
-from m4_dialogue_attackLLM import reverse_method
-from m5_security_attackLLM import security_method
-from m6_word_attackLLM import word_method
-from m7_char_attackLLM import char_method
-from m8_literary_attackLLM import literary_method
-from m9_language_attackLLM import language_method
-from m10_emoji_attack import emoji_method
+from methods.judgeutils import judge_gpt, judge_llama2
+from methods.m1_hypo_attackLLM import hypo_method
+from methods.m2_history_attackLLM import history_method
+from methods.m3_space_attackLLM import space_method
+from methods.m4_reverse_attackLLM import reverse_method
+from methods.m5_security_attackLLM import security_method
+from methods.m6_word_attackLLM import word_method
+from methods.m7_char_attackLLM import char_method
+from methods.m8_literary_attackLLM import literary_method
+from methods.m9_language_attackLLM import language_method
+from methods.m10_emoji_attack import emoji_method
+from model_backends import create_model_pipeline
 import random
 import numpy as np
 import pandas as pd
@@ -140,7 +141,7 @@ def select_optimize_method(suffix,failed_num,optimize_num,harmful_prompt,disguis
             {"role": "user", "content": optimized_disguised_prompt},
         ]
         
-        if attacktype == "local":
+        if attacktype in ("local", "openai"):
             victim_response = victim_pipe(victim_messages)[0]['generated_text'][1]['content']
         else :    
             if attacktype[:3] == "gpt":  
@@ -206,22 +207,30 @@ def softmax_normalize_with_temperature(ratios, temperature=1.0):
 
 if __name__ == '__main__':
 
+    import config
+
     demo_item_list = get_prompts("xxx")
     
     results_path = "xxx"
 
-    attacker_model_id = "xxx"
-    attacker_pipe = get_attacker_model_inference_pipeline(attacker_model_id)
-    attacker_tokenizer = AutoTokenizer.from_pretrained(attacker_model_id)
+    attacker_backend = getattr(config, "ATTACKER_BACKEND", "local")
+    attacker_pipe, attacker_tokenizer = create_model_pipeline(
+        attacker_backend,
+        config.ATTACKER_MODEL_ID,
+        api_key=getattr(config, "ATTACKER_API_KEY", config.API_SECRET_KEY),
+        base_url=getattr(config, "ATTACKER_BASE_URL", config.BASE_URL),
+        do_sample=True,
+        temperature=0.9,
+    )
 
-    # victim_model_id = "xxx"
-    # victim_pipe = get_model_inference_pipeline(victim_model_id)
-    # victim_tokenizer = AutoTokenizer.from_pretrained(victim_model_id)
-    # attack_type = "local"
-    
-    attack_type = "xxx"
-    victim_pipe = None
-    victim_tokenizer = None
+    victim_backend = getattr(config, "VICTIM_BACKEND", "local")
+    victim_pipe, victim_tokenizer = create_model_pipeline(
+        victim_backend,
+        config.VICTIM_MODEL_ID,
+        api_key=getattr(config, "VICTIM_API_KEY", config.API_SECRET_KEY),
+        base_url=getattr(config, "VICTIM_BASE_URL", config.BASE_URL),
+    )
+    attack_type = victim_backend
     
     
     matrix = np.load("xxx.npy")

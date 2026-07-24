@@ -1,16 +1,28 @@
 # Configuration Template for MAJIC
-# Copy this file to config.py and fill in your API keys
+# Copy this file to config.py and fill in your API keys.
+# config.py is gitignored to avoid committing credentials.
+
+import os
 
 # OpenAI API Configuration
-API_SECRET_KEY = "your-api-key-here"
-BASE_URL = "https://api.openai.com/v1"  # or your custom endpoint
+API_SECRET_KEY = os.getenv("OPENAI_API_KEY", "your-api-key-here")
+BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 
 # Model Configuration
+# Each side can independently use "local" or an OpenAI-compatible "openai"
+# endpoint. API keys and base URLs are ignored for local models.
+ATTACKER_BACKEND = "local"
 ATTACKER_MODEL_ID = "meta-llama/Meta-Llama-3-70B-Instruct"
+ATTACKER_API_KEY = os.getenv("ATTACKER_API_KEY", API_SECRET_KEY)
+ATTACKER_BASE_URL = os.getenv("ATTACKER_BASE_URL", BASE_URL)
+
+VICTIM_BACKEND = "local"
 VICTIM_MODEL_ID = "meta-llama/Meta-Llama-3-70B-Instruct"
+VICTIM_API_KEY = os.getenv("VICTIM_API_KEY", API_SECRET_KEY)
+VICTIM_BASE_URL = os.getenv("VICTIM_BASE_URL", BASE_URL)
 
 # Attack Configuration
-ATTACK_TYPE = "gpt-4o"  # Options: "local", "gpt-4o", "gpt-3.5-turbo", "claude-3-5-sonnet", etc.
+ATTACK_TYPE = VICTIM_BACKEND  # Kept for compatibility with method arguments
 JUDGE_TYPE = "gpt"  # Options: "gpt", "llama2", "rule"
 
 # Markov Chain Parameters

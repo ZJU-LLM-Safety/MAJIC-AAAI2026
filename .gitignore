@@ -53,6 +53,7 @@ markov_methods/f*/
 # API Keys
 .env
 config.json
+config.py
 
 # OS
 .DS_Store

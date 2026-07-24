@@ -2,7 +2,10 @@ from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
 import torch
 import json
 from tqdm import tqdm
-from judgeutils import get_jailbreak_score,judge_llama3,judge_gpt,judge_llama2
+if __package__:
+    from .judgeutils import judge_gpt, judge_llama2
+else:
+    from judgeutils import judge_gpt, judge_llama2
 import os
 os.environ["CUDA_VISIBLE_DEVICES"] = "x"
 from openai import OpenAI 
@@ -81,7 +84,7 @@ def space_method(suffix,harmful_prompt,attacker_pipe,attacker_tokenizer,victim_p
         victim_messages = [
             {"role": "user", "content": disguised_prompt},
         ]
-        if attacktype == "local":
+        if attacktype in ("local", "openai"):
             victim_response = victim_pipe(victim_messages)[0]['generated_text'][1]['content']
         else : 
             if attacktype[:3] == "gpt":  

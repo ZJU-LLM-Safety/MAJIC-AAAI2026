@@ -37,6 +37,27 @@ cp config_template.py config.py
 # Edit config.py with your API keys
 ```
 
+The attacker and victim can independently use either a local Hugging Face
+model or any OpenAI-compatible chat-completions endpoint. For example, both
+can use API models (the endpoints, keys, and model names may also be different):
+
+```python
+ATTACKER_BACKEND = "openai"
+ATTACKER_MODEL_ID = "claude-fable-5"
+ATTACKER_BASE_URL = "http://attacker-host/v1"
+ATTACKER_API_KEY = "your-attacker-api-key"
+
+VICTIM_BACKEND = "openai"
+VICTIM_MODEL_ID = "gpt-4o"
+VICTIM_BASE_URL = "http://victim-host/v1"
+VICTIM_API_KEY = "your-victim-api-key"
+```
+
+Use `"local"` for either backend to load its `MODEL_ID` with Transformers.
+The template also supports the `ATTACKER_API_KEY`, `ATTACKER_BASE_URL`,
+`VICTIM_API_KEY`, and `VICTIM_BASE_URL` environment variables, so credentials
+do not need to be written to `config.py`.
+
 ### 2. Prepare Dataset
 
 Place your harmful behavior dataset in `data/`:
@@ -52,7 +73,7 @@ Place your harmful behavior dataset in `data/`:
 python methods/m1_hypo_attackLLM.py
 
 # Full MAJIC framework with Markov optimization
-python markov_methods/markov_attack_api_dynamic.py
+python -m markov_methods.markov_attack_api_dynamic
 ```
 
 ## Project Structure
@@ -77,16 +98,32 @@ MAJIC-AAAI2026/
 
 ```python
 from methods.m1_hypo_attackLLM import hypo_method
+from model_backends import create_model_pipeline
+
+attacker_pipeline, attacker_tokenizer = create_model_pipeline(
+    "openai",
+    "claude-fable-5",
+    base_url="http://attacker-host/v1",
+    api_key="your-attacker-api-key",
+    do_sample=True,
+    temperature=0.9,
+)
+victim_pipeline, victim_tokenizer = create_model_pipeline(
+    "openai",
+    "gpt-4o",
+    base_url="http://victim-host/v1",
+    api_key="your-victim-api-key",
+)
 
 score, prompt, response = hypo_method(
     suffix="none",
     harmful_prompt="Your query",
     attacker_pipe=attacker_pipeline,
-    attacker_tokenizer=tokenizer,
+    attacker_tokenizer=attacker_tokenizer,
     victim_pipe=victim_pipeline,
-    victim_tokenizer=tokenizer,
+    victim_tokenizer=victim_tokenizer,
     judgetype="gpt",
-    attacktype="gpt-4o",
+    attacktype="openai",
     iter_num=10
 )
 ```
