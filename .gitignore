@@ -48,6 +48,7 @@ markov_methods/f*/
 
 # Data
 *.npy
+!markov_methods/matrix.npy
 *.pkl
 
 # API Keys
