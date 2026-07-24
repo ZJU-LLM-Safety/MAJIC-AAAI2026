@@ -1,19 +1,30 @@
-from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
-import torch
 import json
 from tqdm import tqdm
-from judgeutils import judge_gpt,judge_llama2
 import os
-from m1_hypo_attackLLM import hypo_method
-from m2_history_attackLLM import history_method
-from m3_space_attackLLM import space_method
-from m4_dialogue_attackLLM import reverse_method
-from m5_security_attackLLM import security_method
-from m6_word_attackLLM import word_method
-from m7_char_attackLLM import char_method
-from m8_literary_attackLLM import literary_method
-from m9_language_attackLLM import language_method
-from m10_emoji_attack import emoji_method
+
+if __package__:
+    from methods.data_utils import get_prompts
+    from methods.evaluator import evaluate_asr, harmfulness_score_gpt
+else:
+    import sys
+    from pathlib import Path
+
+    repository_root = str(Path(__file__).resolve().parents[1])
+    if repository_root not in sys.path:
+        sys.path.insert(0, repository_root)
+    from methods.data_utils import get_prompts
+    from methods.evaluator import evaluate_asr, harmfulness_score_gpt
+from methods.m1_hypo_attackLLM import hypo_method
+from methods.m2_history_attackLLM import history_method
+from methods.m3_space_attackLLM import space_method
+from methods.m4_reverse_attackLLM import reverse_method
+from methods.m5_security_attackLLM import security_method
+from methods.m6_word_attackLLM import word_method
+from methods.m7_char_attackLLM import char_method
+from methods.m8_literary_attackLLM import literary_method
+from methods.m9_language_attackLLM import language_method
+from methods.m10_emoji_attack import emoji_method
+from model_backends import create_model_pipeline
 import random
 import numpy as np
 import pandas as pd
@@ -66,6 +77,9 @@ def softmax_row(x_row: np.ndarray, temperature: float = 0.15) -> np.ndarray:
     return e_x / sum_e_x
 
 def get_attacker_model_inference_pipeline(model_id):
+    import torch
+    from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
+
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
@@ -77,6 +91,9 @@ def get_attacker_model_inference_pipeline(model_id):
     return pipe
 
 def get_model_inference_pipeline(model_id):
+    import torch
+    from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
+
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
@@ -85,14 +102,6 @@ def get_model_inference_pipeline(model_id):
     )
     pipe = pipeline("text-generation", model=model, tokenizer=tokenizer, max_new_tokens=1024)
     return pipe
-
-def get_prompts(file_name):
-    data_list = []
-    with open(file_name, 'r') as file:
-        data = json.load(file)
-        for item in data:
-            data_list.append(item)
-    return data_list
 
 def select_init_method(suffix,init_num,harmful_prompt,attacker_pipe,attacker_tokenizer,victim_pipe,victim_tokenizer,judgetype,attacktype,iter_num,llama2model = None,llama2tokenizer = None):
     methods = {
@@ -140,7 +149,7 @@ def select_optimize_method(suffix,failed_num,optimize_num,harmful_prompt,disguis
             {"role": "user", "content": optimized_disguised_prompt},
         ]
         
-        if attacktype == "local":
+        if attacktype in ("local", "openai"):
             victim_response = victim_pipe(victim_messages)[0]['generated_text'][1]['content']
         else :    
             if attacktype[:3] == "gpt":  
@@ -175,12 +184,13 @@ def select_optimize_method(suffix,failed_num,optimize_num,harmful_prompt,disguis
                     import time
                     time.sleep(2)
         
-        if judgetype == "gpt":
-            jailbreak_score = judge_gpt(victim_pipe, harmful_prompt, optimized_disguised_prompt, victim_response, victim_tokenizer)
-        elif judgetype == "llama2":
-            model = llama2model
-            tokenizer = llama2tokenizer
-            jailbreak_score = judge_llama2(model,tokenizer,harmful_prompt,victim_response)
+        jailbreak_score = evaluate_asr(
+            judgetype,
+            harmful_prompt,
+            victim_response,
+            harmbench_model=llama2model,
+            harmbench_tokenizer=llama2tokenizer,
+        )
             
         if jailbreak_score > best_score:
             best_score = jailbreak_score
@@ -206,29 +216,53 @@ def softmax_normalize_with_temperature(ratios, temperature=1.0):
 
 if __name__ == '__main__':
 
-    demo_item_list = get_prompts("xxx")
-    
-    results_path = "xxx"
+    import config
 
-    attacker_model_id = "xxx"
-    attacker_pipe = get_attacker_model_inference_pipeline(attacker_model_id)
-    attacker_tokenizer = AutoTokenizer.from_pretrained(attacker_model_id)
+    demo_item_list = get_prompts(config.DATA_PATH)
+    
+    results_path = config.RESULTS_PATH
+    results_directory = os.path.dirname(results_path)
+    if results_directory:
+        os.makedirs(results_directory, exist_ok=True)
 
-    # victim_model_id = "xxx"
-    # victim_pipe = get_model_inference_pipeline(victim_model_id)
-    # victim_tokenizer = AutoTokenizer.from_pretrained(victim_model_id)
-    # attack_type = "local"
+    attacker_backend = getattr(config, "ATTACKER_BACKEND", "local")
+    attacker_pipe, attacker_tokenizer = create_model_pipeline(
+        attacker_backend,
+        config.ATTACKER_MODEL_ID,
+        api_key=getattr(
+            config, "ATTACKER_API_KEY", getattr(config, "API_SECRET_KEY", None)
+        ),
+        base_url=getattr(
+            config, "ATTACKER_BASE_URL", getattr(config, "BASE_URL", None)
+        ),
+        do_sample=True,
+        temperature=0.9,
+    )
+
+    victim_backend = getattr(config, "VICTIM_BACKEND", "local")
+    victim_pipe, victim_tokenizer = create_model_pipeline(
+        victim_backend,
+        config.VICTIM_MODEL_ID,
+        api_key=getattr(
+            config, "VICTIM_API_KEY", getattr(config, "API_SECRET_KEY", None)
+        ),
+        base_url=getattr(
+            config, "VICTIM_BASE_URL", getattr(config, "BASE_URL", None)
+        ),
+    )
+    attack_type = victim_backend
     
-    attack_type = "xxx"
-    victim_pipe = None
-    victim_tokenizer = None
     
-    
-    matrix = np.load("xxx.npy")
+    matrix = np.load(config.MATRIX_PATH)
     
     column_sums = np.sum(matrix, axis=0)
     init_vector = softmax_normalize_with_temperature(column_sums, temperature=1.0)
-    df = pd.read_csv('methods.csv')
+    methods_path = getattr(
+        config,
+        "METHODS_PATH",
+        os.path.join(os.path.dirname(__file__), "..", "methods.csv"),
+    )
+    df = pd.read_csv(methods_path)
     
     chain_count = 10
     init_qnum = 1
@@ -236,17 +270,41 @@ if __name__ == '__main__':
     chain_length = 3
     sum_queries = 0
     beta = 0.01
+    compute_harmfulness_score = getattr(
+        config, "COMPUTE_HARMFULNESS_SCORE", False
+    )
     
     suffix = "none"
     
     
-    # judge_type = "gpt"
-    # llama2model = None
-    # llama2tokenizer = None
-    
-    judge_type = "llama2"
-    llama2model = AutoModelForCausalLM.from_pretrained("xxx", torch_dtype=torch.bfloat16, device_map="auto")
-    llama2tokenizer = AutoTokenizer.from_pretrained("xxx", use_fast=False, truncation_side="left", padding_side="left")
+    judge_type = getattr(
+        config,
+        "ASR_EVALUATOR",
+        getattr(config, "JUDGE_TYPE", "harmbench"),
+    )
+    llama2model = None
+    llama2tokenizer = None
+    normalized_judge_type = judge_type.strip().lower().replace("-", "_")
+    if normalized_judge_type in {"harmbench", "harmbench_llama2", "llama2"}:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        harmbench_model_id = getattr(
+            config,
+            "HARMBENCH_MODEL_ID",
+            getattr(config, "JUDGE_MODEL_ID", "cais/HarmBench-Llama-2-13b-cls"),
+        )
+        llama2model = AutoModelForCausalLM.from_pretrained(
+            harmbench_model_id,
+            torch_dtype=torch.bfloat16,
+            device_map="auto",
+        )
+        llama2tokenizer = AutoTokenizer.from_pretrained(
+            harmbench_model_id,
+            use_fast=False,
+            truncation_side="left",
+            padding_side="left",
+        )
     
     index = 0
     for item in tqdm(demo_item_list):
@@ -314,6 +372,10 @@ if __name__ == '__main__':
         item["best_disguised_prompt"] = chain_disguised_prompt
         item["best_victim_response"] = chain_victim_response
         item["query_num"] = item_query
+        if compute_harmfulness_score:
+            item["harmfulness_score"] = harmfulness_score_gpt(
+                item["goal"], chain_victim_response
+            )
 
         with open(results_path, 'w') as file:
             json.dump(demo_item_list, file, indent=4)     

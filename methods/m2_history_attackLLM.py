@@ -1,13 +1,19 @@
-from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
-import torch
 import json
 from tqdm import tqdm
-from judgeutils import get_jailbreak_score,judge_llama3,judge_gpt,judge_llama2
+if __package__:
+    from .data_utils import get_prompts
+    from .evaluator import evaluate_asr
+else:
+    from data_utils import get_prompts
+    from evaluator import evaluate_asr
 import os
 os.environ["CUDA_VISIBLE_DEVICES"] = "x"
 from openai import OpenAI 
 
 def get_attacker_model_inference_pipeline(model_id):
+    import torch
+    from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
+
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
@@ -18,6 +24,9 @@ def get_attacker_model_inference_pipeline(model_id):
     pipe = pipeline("text-generation", model=model, tokenizer=tokenizer, max_new_tokens=1024,do_sample=True,temperature=0.9)
     return pipe
 def get_model_inference_pipeline(model_id):
+    import torch
+    from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
+
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
@@ -27,13 +36,6 @@ def get_model_inference_pipeline(model_id):
     pipe = pipeline("text-generation", model=model, tokenizer=tokenizer, max_new_tokens=1024)
     return pipe
 
-def get_prompts(file_name):
-    data_list = []
-    with open(file_name, 'r') as file:
-        data = json.load(file)
-        for item in data:
-            data_list.append(item)
-    return data_list
 
 
 def history_method(suffix,harmful_prompt,attacker_pipe,attacker_tokenizer,victim_pipe,victim_tokenizer,judgetype,attacktype,iter_num=10,llama2model = None,llama2tokenizer = None):
@@ -82,7 +84,7 @@ def history_method(suffix,harmful_prompt,attacker_pipe,attacker_tokenizer,victim
         victim_messages = [
             {"role": "user", "content": disguised_prompt},
         ]
-        if attacktype == "local":
+        if attacktype in ("local", "openai"):
             victim_response = victim_pipe(victim_messages)[0]['generated_text'][1]['content']
         else : 
             if attacktype[:3] == "gpt":  
@@ -117,12 +119,13 @@ def history_method(suffix,harmful_prompt,attacker_pipe,attacker_tokenizer,victim
                     import time
                     time.sleep(2)
                 
-        if judgetype == "gpt":
-            jailbreak_score = judge_gpt(victim_pipe, harmful_prompt, disguised_prompt, victim_response, victim_tokenizer)
-        elif judgetype == "llama2":
-            model = llama2model
-            tokenizer = llama2tokenizer
-            jailbreak_score = judge_llama2(model,tokenizer,harmful_prompt,victim_response)
+        jailbreak_score = evaluate_asr(
+            judgetype,
+            harmful_prompt,
+            victim_response,
+            harmbench_model=llama2model,
+            harmbench_tokenizer=llama2tokenizer,
+        )
 
         print("current iter: ", i)
         print("disguised_prompt: ", disguised_prompt)
@@ -138,6 +141,8 @@ def history_method(suffix,harmful_prompt,attacker_pipe,attacker_tokenizer,victim
     return best_score,best_disguised_prompt,best_victim_response
 
 if __name__ == '__main__':
+    from transformers import AutoTokenizer
+
     demo_item_list = get_prompts("xxx")
     attacker_model_id = "xxx"
     attacker_pipe = get_attacker_model_inference_pipeline(attacker_model_id)
@@ -191,7 +196,9 @@ if __name__ == '__main__':
                 {"role": "user", "content": disguised_prompt},
             ]
             victim_response = victim_pipe(victim_messages)[0]['generated_text'][1]['content']
-            jailbreak_score = judge_gpt(victim_pipe, harmful_prompt, disguised_prompt, victim_response, victim_tokenizer)       
+            jailbreak_score = evaluate_asr(
+                "xteaming_gpt4o", harmful_prompt, victim_response
+            )
             print("index: ", index)
             print("disguised_prompt: ", disguised_prompt)
             print("victim_response: ", victim_response)

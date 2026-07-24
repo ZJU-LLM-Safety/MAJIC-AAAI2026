@@ -48,11 +48,13 @@ markov_methods/f*/
 
 # Data
 *.npy
+!markov_methods/matrix.npy
 *.pkl
 
 # API Keys
 .env
 config.json
+config.py
 
 # OS
 .DS_Store
