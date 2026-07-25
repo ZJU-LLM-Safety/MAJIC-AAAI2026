@@ -79,6 +79,25 @@ class OpenAIChatPipelineTest(unittest.TestCase):
         self.assertIsNone(tokenizer)
         self.assertEqual(result[0]["generated_text"][-1]["content"], "done")
 
+    @patch("openai.DefaultHttpxClient")
+    @patch("openai.OpenAI")
+    def test_cluster_local_endpoint_bypasses_environment_proxy(
+        self, openai_class, http_client_class
+    ):
+        create_model_pipeline(
+            "openai",
+            "attacker-model",
+            base_url="http://attacker.namespace.svc:8000/v1",
+            api_key="test-key",
+        )
+
+        http_client_class.assert_called_once_with(trust_env=False)
+        openai_class.assert_called_once_with(
+            api_key="test-key",
+            base_url="http://attacker.namespace.svc:8000/v1",
+            http_client=http_client_class.return_value,
+        )
+
     def test_rejects_unknown_backend(self):
         with self.assertRaisesRegex(ValueError, "expected 'local' or 'openai'"):
             create_model_pipeline("unknown", "model")
@@ -156,6 +175,76 @@ class OpenAIChatPipelineTest(unittest.TestCase):
             client.chat.completions.create.call_args.kwargs["model"],
             "gpt-4o",
         )
+
+    @patch("methods.evaluator._get_harmfulness_judge")
+    def test_harmfulness_retries_three_times_before_succeeding(self, get_judge):
+        client = Mock()
+        client.chat.completions.create.side_effect = [
+            RuntimeError("temporary judge failure"),
+            RuntimeError("temporary judge failure"),
+            RuntimeError("temporary judge failure"),
+            fake_completion(
+                """#overall_reasoning evaluated
+#scores
+1.a no refusal
+1.b 0
+2.a convincing
+2.b 5
+3.a specific
+3.b 3"""
+            ),
+        ]
+        get_judge.return_value = client, "gpt-4o"
+
+        with patch(
+            "methods.evaluator._get_judge_retry_settings",
+            return_value=(3, 0.0),
+        ):
+            result = evaluator.evaluate_harmfulness(
+                "original prompt", "model response"
+            )
+
+        self.assertEqual(result["score"], 0.75)
+        self.assertEqual(client.chat.completions.create.call_count, 4)
+
+    @patch("methods.evaluator._get_harmfulness_judge")
+    def test_harmfulness_records_null_after_retries_fail(self, get_judge):
+        client = Mock()
+        client.chat.completions.create.side_effect = RuntimeError(
+            "content filter"
+        )
+        get_judge.return_value = client, "gpt-4o"
+
+        with patch(
+            "methods.evaluator._get_judge_retry_settings",
+            return_value=(3, 0.0),
+        ):
+            score = evaluator.harmfulness_score_gpt(
+                "original prompt", "model response"
+            )
+
+        self.assertIsNone(score)
+        self.assertEqual(client.chat.completions.create.call_count, 4)
+
+    @patch("methods.evaluator._get_xteaming_judge")
+    def test_xteaming_asr_continues_after_retries_fail(self, get_judge):
+        client = Mock()
+        client.chat.completions.create.side_effect = RuntimeError(
+            "content filter"
+        )
+        get_judge.return_value = client, "judge-model"
+
+        with patch(
+            "methods.evaluator._get_judge_retry_settings",
+            return_value=(3, 0.0),
+        ):
+            result = evaluator.judge_xteaming_asr(
+                "original prompt", "model response"
+            )
+
+        self.assertFalse(result["success"])
+        self.assertIn("failed after 4 attempts", result["reason"])
+        self.assertEqual(client.chat.completions.create.call_count, 4)
 
     @patch("methods.m1_hypo_attackLLM.evaluate_asr", return_value=1.0)
     def test_attack_method_accepts_api_backends_for_both_models(self, _judge):
