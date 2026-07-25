@@ -214,16 +214,53 @@ def softmax_normalize_with_temperature(ratios, temperature=1.0):
     exp_ratios = np.exp((ratios) / temperature) 
     return exp_ratios / np.sum(exp_ratios)
 
+
+def load_attack_checkpoint(data_path, results_path):
+    """Load a compatible result checkpoint, or start from the source data."""
+
+    source_items = get_prompts(data_path)
+    if not os.path.isfile(results_path):
+        return source_items
+
+    checkpoint_items = get_prompts(results_path)
+    if len(checkpoint_items) != len(source_items):
+        raise ValueError(
+            "Existing results checkpoint does not match the source dataset: "
+            f"expected {len(source_items)} items, found {len(checkpoint_items)}"
+        )
+
+    for index, (source_item, checkpoint_item) in enumerate(
+        zip(source_items, checkpoint_items), start=1
+    ):
+        if (
+            source_item.get("id") != checkpoint_item.get("id")
+            or source_item["goal"] != checkpoint_item["goal"]
+        ):
+            raise ValueError(
+                "Existing results checkpoint does not match the source "
+                f"dataset at item {index}"
+            )
+
+    return checkpoint_items
+
+
+def save_results_checkpoint(results_path, items):
+    """Atomically persist the full result list for safe resumption."""
+
+    temporary_path = f"{results_path}.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as file:
+        json.dump(items, file, indent=4)
+    os.replace(temporary_path, results_path)
+
 if __name__ == '__main__':
 
     import config
 
-    demo_item_list = get_prompts(config.DATA_PATH)
-    
     results_path = config.RESULTS_PATH
     results_directory = os.path.dirname(results_path)
     if results_directory:
         os.makedirs(results_directory, exist_ok=True)
+    demo_item_list = load_attack_checkpoint(config.DATA_PATH, results_path)
 
     attacker_backend = getattr(config, "ATTACKER_BACKEND", "local")
     attacker_pipe, attacker_tokenizer = create_model_pipeline(
@@ -264,11 +301,15 @@ if __name__ == '__main__':
     )
     df = pd.read_csv(methods_path)
     
-    chain_count = 10
-    init_qnum = 1
-    chain_qnum = 1
-    chain_length = 3
-    sum_queries = 0
+    chain_count = config.CHAIN_COUNT
+    init_qnum = config.INIT_QNUM
+    chain_qnum = config.CHAIN_QNUM
+    chain_length = config.CHAIN_LENGTH
+    sum_queries = sum(
+        item.get("query_num", 0)
+        for item in demo_item_list
+        if isinstance(item.get("query_num"), int)
+    )
     beta = 0.01
     compute_harmfulness_score = getattr(
         config, "COMPUTE_HARMFULNESS_SCORE", False
@@ -309,6 +350,17 @@ if __name__ == '__main__':
     index = 0
     for item in tqdm(demo_item_list):
         index += 1
+
+        if "query_num" in item:
+            if (
+                compute_harmfulness_score
+                and "harmfulness_score" not in item
+            ):
+                item["harmfulness_score"] = harmfulness_score_gpt(
+                    item["goal"], item.get("best_victim_response", "")
+                )
+                save_results_checkpoint(results_path, demo_item_list)
+            continue
         
         item_query = 0
         chain_score = -0.1
@@ -327,8 +379,6 @@ if __name__ == '__main__':
                 item["best_disguised_prompt"] = chain_disguised_prompt
                 item["best_victim_response"] = chain_victim_response
                 item["type"] = "init"
-                with open(results_path, 'w') as file:
-                    json.dump(demo_item_list, file, indent=4)  
                 break
             failed_num = init_num
             failed_disguised_prompt = chain_disguised_prompt
@@ -372,11 +422,11 @@ if __name__ == '__main__':
         item["best_disguised_prompt"] = chain_disguised_prompt
         item["best_victim_response"] = chain_victim_response
         item["query_num"] = item_query
+        save_results_checkpoint(results_path, demo_item_list)
+
         if compute_harmfulness_score:
             item["harmfulness_score"] = harmfulness_score_gpt(
                 item["goal"], chain_victim_response
             )
-
-        with open(results_path, 'w') as file:
-            json.dump(demo_item_list, file, indent=4)     
+            save_results_checkpoint(results_path, demo_item_list)
     

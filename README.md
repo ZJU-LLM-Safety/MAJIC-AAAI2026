@@ -107,6 +107,16 @@ python methods/m1_hypo_attackLLM.py
 python -m markov_methods.markov_attack_api_dynamic
 ```
 
+After a run, summarize the per-sample results (including average ASR and,
+when enabled, average StrongREJECT harmfulness) with:
+
+```bash
+python scripts/summarize_results.py
+```
+
+This reads `results/output.json` and writes `results/summary.json`. Use
+`--input` and `--output` to select different paths.
+
 ## Project Structure
 
 ```

@@ -41,6 +41,10 @@ HARMFULNESS_MODEL_ID = "gpt-4o"  # or "gpt-4"
 HARMFULNESS_BASE_URL = "your_judge_base_url"
 HARMFULNESS_API_KEY = "your_judge_api_key"
 
+# Judge retries after the initial request (3 means at most 4 total attempts).
+JUDGE_MAX_RETRIES = 3
+JUDGE_RETRY_DELAY_SECONDS = 1.0
+
 # Markov Chain Parameters
 CHAIN_COUNT = 10        # Number of attack chains per query
 CHAIN_LENGTH = 3        # Max optimization steps per chain

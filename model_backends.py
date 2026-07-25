@@ -1,6 +1,14 @@
 """Shared model loaders for local and OpenAI-compatible chat models."""
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlparse
+
+
+def _is_cluster_local_url(url: str) -> bool:
+    """Return whether an API URL points at a Kubernetes-local service."""
+
+    hostname = (urlparse(url).hostname or "").lower().rstrip(".")
+    return hostname.endswith(".svc") or hostname.endswith(".svc.cluster.local")
 
 
 class OpenAIChatPipeline:
@@ -17,13 +25,20 @@ class OpenAIChatPipeline:
         client: Optional[Any] = None,
     ) -> None:
         if client is None:
-            from openai import OpenAI
+            from openai import DefaultHttpxClient, OpenAI
 
-            client_options: Dict[str, str] = {}
+            client_options: Dict[str, Any] = {}
             if api_key is not None:
                 client_options["api_key"] = api_key
             if base_url is not None:
                 client_options["base_url"] = base_url
+                # Cluster-local services must be contacted directly.  Otherwise
+                # HTTPX may route them through http_proxy/https_proxy when the
+                # environment's no_proxy list does not include the .svc suffix.
+                if _is_cluster_local_url(base_url):
+                    client_options["http_client"] = DefaultHttpxClient(
+                        trust_env=False
+                    )
             client = OpenAI(**client_options)
 
         self.client = client
